@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "alphactl.control",
+  "id": "io.github.srmr-net.alphactl",
   "name": "Alienware Alpha",
   "version": "0.1.0",
   "author": "Scot McSweeney-Roberts",

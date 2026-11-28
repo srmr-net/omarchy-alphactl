@@ -24,14 +24,14 @@ omarchy plugin add https://github.com/srmr-net/omarchy-alphactl.git --enable
 To update later:
 
 ```sh
-omarchy plugin update alphactl.control
+omarchy plugin update io.github.srmr-net.alphactl
 ```
 
 ## Removal
 
 ```sh
-omarchy plugin disable alphactl.control
-omarchy plugin remove alphactl.control
+omarchy plugin disable io.github.srmr-net.alphactl
+omarchy plugin remove io.github.srmr-net.alphactl
 ```
 
 If you used **Save setup**, you can also remove `~/.config/alphactl-plugin.ini`.

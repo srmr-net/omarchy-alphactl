@@ -10,8 +10,8 @@ import qs.Ui
 
 Panel {
   id: root
-  moduleName: "alphactl.control"
-  ipcTarget: "alphactl.control"
+  moduleName: "io.github.srmr-net.alphactl"
+  ipcTarget: "io.github.srmr-net.alphactl"
 
   property bool healthy: false
   property string source: "unknown"
