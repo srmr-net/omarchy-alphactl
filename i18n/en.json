@@ -1,5 +1,8 @@
 {
   "title": "Alienware Alpha",
+  "checking": "Checking alphactl...",
+  "missingCli": "Requires alphactl %1 at /usr/bin/alphactl",
+  "unsupportedVersion": "Unsupported alphactl %1 (requires %2)",
   "unavailable": "Alpha daemon unavailable",
   "status": "Brightness: %1/%2",
   "brightness": "Brightness",

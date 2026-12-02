@@ -13,7 +13,18 @@ Panel {
   moduleName: "io.github.srmr-net.alphactl"
   ipcTarget: "io.github.srmr-net.alphactl"
 
+  // Constrained system binary path and pinned supported CLI version/API.
+  readonly property string cliPath: "/usr/bin/alphactl"
+  readonly property string supportedVersion: "0.2.0"
+  readonly property int supportedApi: 1
+
+  property string versionState: "checking"
+  property string installedVersion: ""
+  property bool startupLoaded: false
+  readonly property bool versionCompatible: versionState === "compatible"
+
   property bool healthy: false
+  readonly property bool ready: versionCompatible && healthy
   property string source: "unknown"
   property int brightness: 0
   property int maxBrightness: 15
@@ -39,14 +50,20 @@ Panel {
     ? Math.round(brightnessSlider.liveValue)
     : root.brightness
 
-  readonly property string statusLabel: healthy
-    ? strings.t("status").arg(Commons.I18n.formatNumber(displayedBrightness))
-        .arg(Commons.I18n.formatNumber(maxBrightness))
-    : strings.t("unavailable")
+  readonly property string statusLabel: versionState === "checking"
+    ? strings.t("checking")
+    : (!versionCompatible
+      ? (installedVersion !== ""
+        ? strings.t("unsupportedVersion").arg(installedVersion).arg(supportedVersion)
+        : strings.t("missingCli").arg(supportedVersion))
+      : (healthy
+        ? strings.t("status").arg(Commons.I18n.formatNumber(displayedBrightness))
+            .arg(Commons.I18n.formatNumber(maxBrightness))
+        : strings.t("unavailable")))
 
   readonly property bool feedbackIsError: feedback === "failed" || feedback === "loadFailed"
 
-  readonly property bool canSave: root.healthy && !mutation.running && root.pendingBrightness < 0
+  readonly property bool canSave: root.ready && !mutation.running && root.pendingBrightness < 0
     && root.startupCommands.length === 0
     && (root.sameColor ? sharedSelector.validSelection
         : firstSelector.validSelection && secondSelector.validSelection)
@@ -77,7 +94,7 @@ Panel {
   }
 
   function zoneHex(value) {
-    if (!root.healthy || value.a <= 0) return "—"
+    if (!root.ready || value.a <= 0) return "—"
     return "#" + value.toString().slice(-6).toUpperCase()
   }
 
@@ -87,7 +104,16 @@ Panel {
     else feedbackTimer.stop()
   }
 
+  function checkVersion() {
+    if (versionCheck.running) return
+    root.versionState = "checking"
+    root.installedVersion = ""
+    root.healthy = false
+    versionCheck.running = true
+  }
+
   function saveSetup() {
+    if (!root.canSave) return
     const selectors = [sharedSelector, firstSelector, secondSelector]
     saved.setup = JSON.stringify({
       version: 1,
@@ -100,6 +126,7 @@ Panel {
   }
 
   function loadSetup() {
+    if (!root.versionCompatible) return
     if (!saved.setup || saved.setup.length > 4096) return
     try {
       const config = JSON.parse(saved.setup)
@@ -127,10 +154,15 @@ Panel {
   }
 
   function refresh() {
+    if (!root.versionCompatible) {
+      checkVersion()
+      return
+    }
     if (!query.running) query.running = true
   }
 
   function queueBrightness(next) {
+    if (!root.ready) return
     const clamped = Math.max(0, Math.min(root.maxBrightness, Math.round(next)))
     root.pendingBrightness = clamped
     root.brightness = clamped
@@ -138,10 +170,10 @@ Panel {
   }
 
   function execute(args) {
-    if (mutation.running) return
+    if (!root.versionCompatible || mutation.running) return
     setFeedback("")
     commandRevision++
-    mutation.command = ["alphactl"].concat(args)
+    mutation.command = [root.cliPath].concat(args)
     mutation.running = true
   }
 
@@ -179,17 +211,15 @@ Panel {
     }
   }
 
-  Component.onCompleted: {
-    refresh()
-    Qt.callLater(loadSetup)
-  }
+  // Verify the pinned CLI binary and version before querying or replaying saved setup.
+  Component.onCompleted: checkVersion()
 
   Timer {
     interval: 100
-    running: root.startupCommands.length > 0
+    running: root.versionCompatible && root.startupCommands.length > 0
     repeat: true
     onTriggered: {
-      if (mutation.running) return
+      if (!root.versionCompatible || mutation.running) return
       const commands = root.startupCommands.slice()
       root.execute(commands.shift())
       root.startupCommands = commands
@@ -200,6 +230,7 @@ Panel {
     id: brightnessTimer
     interval: 60
     onTriggered: {
+      if (!root.versionCompatible) { root.pendingBrightness = -1; return }
       if (mutation.running) { restart(); return }
       const value = root.pendingBrightness
       if (value >= 0) root.execute(["brightness", String(value)])
@@ -213,23 +244,94 @@ Panel {
     onTriggered: if (!root.feedbackIsError) root.feedback = ""
   }
 
-  // Poll only while the panel is open; opening always refreshes CLI changes.
+  // Poll only while the panel is open and version-verified; opening always refreshes.
   Timer {
     interval: 3000
-    running: root.opened
+    running: root.opened && root.versionCompatible
     repeat: true
     onTriggered: root.refresh()
+  }
+
+  Process {
+    id: versionCheck
+    property bool exitedDone: false
+    property bool exitedOk: false
+    property bool streamDone: false
+    property string rawOutput: ""
+
+    command: [root.cliPath, "--json", "version"]
+
+    function failClosed() {
+      root.versionState = "incompatible"
+      root.healthy = false
+      root.startupCommands = []
+    }
+
+    function finalize() {
+      if (root.versionState !== "checking") return
+      if (!exitedDone || !exitedOk || !streamDone || rawOutput.length > 4096) {
+        failClosed()
+        return
+      }
+      try {
+        const info = JSON.parse(rawOutput)
+        if (!info || typeof info.version !== "string" || info.version.length === 0
+            || info.version.length > 64 || !Number.isInteger(info.api)) {
+          failClosed()
+          return
+        }
+        root.installedVersion = info.version
+        if (info.version !== root.supportedVersion || info.api !== root.supportedApi) {
+          failClosed()
+          return
+        }
+        root.versionState = "compatible"
+        root.refresh()
+        if (!root.startupLoaded) {
+          root.startupLoaded = true
+          Qt.callLater(root.loadSetup)
+        }
+      } catch (e) {
+        failClosed()
+      }
+    }
+
+    onRunningChanged: {
+      if (running) {
+        exitedDone = false
+        exitedOk = false
+        streamDone = false
+        rawOutput = ""
+      } else {
+        Qt.callLater(finalize)
+      }
+    }
+
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        versionCheck.rawOutput = text
+        versionCheck.streamDone = true
+        if (versionCheck.exitedDone) versionCheck.finalize()
+      }
+    }
+
+    onExited: function(code, status) {
+      exitedDone = true
+      exitedOk = code === 0 && status === 0
+      if (!exitedOk || streamDone) finalize()
+    }
   }
 
   Process {
     id: query
     property int revision: 0
     onRunningChanged: if (running) revision = root.commandRevision
-    command: ["alphactl", "--json", "status"]
+    command: [root.cliPath, "--json", "status"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        if (text.length > 65536) { root.healthy = false; return }
+        if (!root.versionCompatible || text.length > 65536) { root.healthy = false; return }
         try {
           const s = JSON.parse(text)
           if (!["input", "gpu", "unknown"].includes(s.source)
@@ -264,14 +366,14 @@ Panel {
     anchors.fill: parent
     bar: root.bar
     text: "α"
-    dimmed: !root.healthy
+    dimmed: !root.ready
     tooltipText: strings.t("title")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) root.toggle()
       else if (mouseButton === Qt.MiddleButton) root.refresh()
     }
     onWheelMoved: function(delta) {
-      if (!root.healthy) return
+      if (!root.ready) return
       const wheel = Util.wheelSteps(root.wheelAccumulator, delta)
       root.wheelAccumulator = wheel.remainder
       if (wheel.steps === 0) return
@@ -297,7 +399,7 @@ Panel {
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
         if (dy !== 0) root.moveCursor(dy)
-        else if (dx !== 0 && root.focusSection === "brightness" && root.healthy)
+        else if (dx !== 0 && root.focusSection === "brightness" && root.ready)
           root.queueBrightness(root.brightness + dx)
       }
       onActivateRequested: if (root.cursorActive) root.activateCursor()
@@ -328,7 +430,7 @@ Panel {
             meta: root.statusLabel
             foreground: root.foreground
             fontFamily: root.fontFamily
-            iconOpacity: root.healthy ? 1.0 : 0.45
+            iconOpacity: root.ready ? 1.0 : 0.45
             iconComponent: Component {
               Text {
                 textFormat: Text.PlainText
@@ -366,7 +468,7 @@ Panel {
               Text {
                 id: brightnessValue
                 textFormat: Text.PlainText
-                text: root.healthy
+                text: root.ready
                   ? (root.displayedBrightness === 0
                     ? strings.t("off")
                     : Commons.I18n.formatNumber(root.displayedBrightness) + "/" + Commons.I18n.formatNumber(root.maxBrightness))
@@ -387,7 +489,7 @@ Panel {
               hasCursor: root.cursorActive && root.focusSection === "brightness"
               foreground: root.foreground
               outline: true
-              opacity: root.healthy ? 1.0 : 0.45
+              opacity: root.ready ? 1.0 : 0.45
 
               PanelSlider {
                 id: brightnessSlider
@@ -395,7 +497,7 @@ Panel {
                 anchors.fill: parent
                 anchors.leftMargin: Style.space(6)
                 anchors.rightMargin: Style.space(6)
-                enabled: root.healthy
+                enabled: root.ready
                 minimum: 0
                 maximum: root.maxBrightness
                 step: 1
@@ -437,14 +539,14 @@ Panel {
               ZoneCard {
                 width: (parent.width - parent.spacing) / 2
                 label: strings.t("zone00")
-                swatchColor: root.healthy ? root.zone00Color : "transparent"
+                swatchColor: root.ready ? root.zone00Color : "transparent"
                 hexLabel: root.zoneHex(root.zone00Color)
               }
 
               ZoneCard {
                 width: (parent.width - parent.spacing) / 2
                 label: strings.t("zone01")
-                swatchColor: root.healthy ? root.zone01Color : "transparent"
+                swatchColor: root.ready ? root.zone01Color : "transparent"
                 hexLabel: root.zoneHex(root.zone01Color)
               }
             }
@@ -505,7 +607,7 @@ Panel {
               visible: root.sameColor
               active: root.sameColor
               busy: mutation.running
-              interactive: root.healthy
+              interactive: root.ready
               foreground: root.foreground
               fontFamily: root.fontFamily
               hasCursor: root.cursorActive && root.focusSection === "shared"
@@ -522,7 +624,7 @@ Panel {
               active: !root.sameColor
               title: strings.t("zone00")
               busy: mutation.running
-              interactive: root.healthy
+              interactive: root.ready
               foreground: root.foreground
               fontFamily: root.fontFamily
               hasCursor: root.cursorActive && root.focusSection === "zone00"
@@ -545,7 +647,7 @@ Panel {
               active: !root.sameColor
               title: strings.t("zone01")
               busy: mutation.running
-              interactive: root.healthy
+              interactive: root.ready
               foreground: root.foreground
               fontFamily: root.fontFamily
               hasCursor: root.cursorActive && root.focusSection === "zone01"
