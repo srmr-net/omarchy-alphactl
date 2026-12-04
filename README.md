@@ -20,16 +20,28 @@ This plugin is a UI front end for `alphactl` and requires external host setup be
 
 ### Installing and verifying `alphactl v0.2.0` (Arch / Omarchy)
 
+Download the package, verify its SHA-256 digest, and install only if download and verification succeed:
+
 ```sh
-curl -fsSLO "https://github.com/srmr-net/alphactl/releases/download/v0.2.0/alphactl-0.2.0-1-x86_64.pkg.tar.zst"
+curl -fsSLO "https://github.com/srmr-net/alphactl/releases/download/v0.2.0/alphactl-0.2.0-1-x86_64.pkg.tar.zst" &&
 printf '%s  %s\n' \
   '8c2d9df21d6029e3127fa678fde563396d55842b732e49f78c2886b622ce8d1b' \
-  'alphactl-0.2.0-1-x86_64.pkg.tar.zst' | sha256sum -c -
-# Optional cryptographic SLSA build provenance check (requires GitHub CLI):
-gh attestation verify alphactl-0.2.0-1-x86_64.pkg.tar.zst --repo srmr-net/alphactl
+  'alphactl-0.2.0-1-x86_64.pkg.tar.zst' | sha256sum -c - &&
+sudo pacman -U ./alphactl-0.2.0-1-x86_64.pkg.tar.zst &&
+sudo usermod -aG alphactl "$USER" &&
+sudo systemctl enable --now alphactld.socket
+```
 
-sudo pacman -U ./alphactl-0.2.0-1-x86_64.pkg.tar.zst
-sudo usermod -aG alphactl "$USER"
+If you have the GitHub CLI (`gh`) installed and also want to require cryptographic SLSA build provenance verification before installing:
+
+```sh
+curl -fsSLO "https://github.com/srmr-net/alphactl/releases/download/v0.2.0/alphactl-0.2.0-1-x86_64.pkg.tar.zst" &&
+printf '%s  %s\n' \
+  '8c2d9df21d6029e3127fa678fde563396d55842b732e49f78c2886b622ce8d1b' \
+  'alphactl-0.2.0-1-x86_64.pkg.tar.zst' | sha256sum -c - &&
+gh attestation verify alphactl-0.2.0-1-x86_64.pkg.tar.zst --repo srmr-net/alphactl &&
+sudo pacman -U ./alphactl-0.2.0-1-x86_64.pkg.tar.zst &&
+sudo usermod -aG alphactl "$USER" &&
 sudo systemctl enable --now alphactld.socket
 ```
 
