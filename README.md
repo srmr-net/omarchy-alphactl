@@ -20,29 +20,44 @@ This plugin is a UI front end for `alphactl` and requires external host setup be
 
 ### Installing and verifying `alphactl v0.2.0` (Arch / Omarchy)
 
-Download the package, verify its SHA-256 digest, and install only if download and verification succeed:
+Download the package, stage a root-owned (`0700` / `0600`) copy, verify its SHA-256 digest on that root-owned copy, and install those exact verified bytes only if verification succeeds:
 
 ```sh
 curl -fsSLO "https://github.com/srmr-net/alphactl/releases/download/v0.2.0/alphactl-0.2.0-1-x86_64.pkg.tar.zst" &&
-printf '%s  %s\n' \
-  '8c2d9df21d6029e3127fa678fde563396d55842b732e49f78c2886b622ce8d1b' \
-  'alphactl-0.2.0-1-x86_64.pkg.tar.zst' | sha256sum -c - &&
-sudo pacman -U ./alphactl-0.2.0-1-x86_64.pkg.tar.zst &&
-sudo usermod -aG alphactl "$USER" &&
-sudo systemctl enable --now alphactld.socket
+sudo bash -euo pipefail -c '
+  dir="$(mktemp -d /tmp/alphactl-install.XXXXXX)"
+  cleanup() { rm -rf -- "$dir"; }
+  trap cleanup EXIT
+  pkg="$dir/alphactl-0.2.0-1-x86_64.pkg.tar.zst"
+  install -o root -g root -m 0600 -- "$1" "$pkg"
+  printf "%s  %s\n" \
+    "8c2d9df21d6029e3127fa678fde563396d55842b732e49f78c2886b622ce8d1b" \
+    "$pkg" | sha256sum -c -
+  pacman -U -- "$pkg"
+  usermod -aG alphactl "$2"
+  systemctl enable --now alphactld.socket
+' _ ./alphactl-0.2.0-1-x86_64.pkg.tar.zst "$USER"
 ```
 
-If you have the GitHub CLI (`gh`) installed and also want to require cryptographic SLSA build provenance verification before installing:
+If you have the GitHub CLI (`gh`) installed and also want to verify cryptographic SLSA build provenance on the same root-owned staged file (running `gh` unprivileged as `"$USER"`) before installing:
 
 ```sh
 curl -fsSLO "https://github.com/srmr-net/alphactl/releases/download/v0.2.0/alphactl-0.2.0-1-x86_64.pkg.tar.zst" &&
-printf '%s  %s\n' \
-  '8c2d9df21d6029e3127fa678fde563396d55842b732e49f78c2886b622ce8d1b' \
-  'alphactl-0.2.0-1-x86_64.pkg.tar.zst' | sha256sum -c - &&
-gh attestation verify alphactl-0.2.0-1-x86_64.pkg.tar.zst --repo srmr-net/alphactl &&
-sudo pacman -U ./alphactl-0.2.0-1-x86_64.pkg.tar.zst &&
-sudo usermod -aG alphactl "$USER" &&
-sudo systemctl enable --now alphactld.socket
+sudo bash -euo pipefail -c '
+  dir="$(mktemp -d /tmp/alphactl-install.XXXXXX)"
+  cleanup() { rm -rf -- "$dir"; }
+  trap cleanup EXIT
+  chmod 0755 "$dir"
+  pkg="$dir/alphactl-0.2.0-1-x86_64.pkg.tar.zst"
+  install -o root -g root -m 0644 -- "$1" "$pkg"
+  printf "%s  %s\n" \
+    "8c2d9df21d6029e3127fa678fde563396d55842b732e49f78c2886b622ce8d1b" \
+    "$pkg" | sha256sum -c -
+  sudo -u "$2" -- gh attestation verify "$pkg" --repo srmr-net/alphactl
+  pacman -U -- "$pkg"
+  usermod -aG alphactl "$2"
+  systemctl enable --now alphactld.socket
+' _ ./alphactl-0.2.0-1-x86_64.pkg.tar.zst "$USER"
 ```
 
 Log out completely and back in so the running `omarchy-shell` session inherits `alphactl` group access to `/run/alphactl/control.sock`, then verify:
